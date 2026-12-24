@@ -1,3 +1,4 @@
+import platform
 import sys
 import time
 from subprocess import Popen, PIPE
@@ -52,7 +53,8 @@ def test_inject_no_such_pid():
     assert excinfo.value.ret_val == -3
 
 
-@mark.skipif(sys.platform != 'linux', reason='safe injection (cloned thread) is Linux x86-64 only')
+@mark.skipif(sys.platform != 'linux' or platform.machine() != 'x86_64',
+              reason='safe injection (cloned thread) is Linux x86-64 only')
 def test_inject_safe():
     python = getattr(sys, '_base_executable', sys.executable)
     with Popen([python, '-c', 'while True: pass'], stdout=PIPE) as process:
