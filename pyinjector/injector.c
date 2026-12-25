@@ -2,13 +2,65 @@
 #include <stddef.h>
 #include "injector.h"
 #include <structmember.h>
+#ifdef __APPLE__
+#include <mach/mach.h>
+#endif
 
 static PyObject *InjectorException;
 
 typedef struct {
     PyObject_HEAD
     injector_t *injector;
+#ifdef __APPLE__
+    mach_port_t task;
+    int suspend_count;
+#endif
 } Injector;
+
+#ifdef __APPLE__
+/*
+ * On macOS the injector can leave the target task suspended once more than it found it after detaching,
+ * so the target never runs again (only threads the injected library started do). Remember the task's
+ * suspend count when attaching and resume it back to that count after detaching.
+ */
+static int task_suspend_count(mach_port_t task)
+{
+    struct mach_task_basic_info info;
+    mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
+    if (task_info(task, MACH_TASK_BASIC_INFO, (task_info_t)&info, &count) != KERN_SUCCESS) {
+        return -1;
+    }
+    return info.suspend_count;
+}
+
+static void remember_task_state(Injector *self, injector_pid_t pid)
+{
+    self->task = MACH_PORT_NULL;
+    self->suspend_count = -1;
+    if (task_for_pid(mach_task_self(), pid, &self->task) != KERN_SUCCESS) {
+        self->task = MACH_PORT_NULL;
+        return;
+    }
+    self->suspend_count = task_suspend_count(self->task);
+}
+
+static void restore_task_state(Injector *self)
+{
+    int count;
+    if (self->task == MACH_PORT_NULL) {
+        return;
+    }
+    if (self->suspend_count >= 0) {
+        while ((count = task_suspend_count(self->task)) > self->suspend_count) {
+            if (task_resume(self->task) != KERN_SUCCESS) {
+                break;
+            }
+        }
+    }
+    mach_port_deallocate(mach_task_self(), self->task);
+    self->task = MACH_PORT_NULL;
+}
+#endif
 
 void Injector_raise(char* func_name, int result)
 {
@@ -24,6 +76,10 @@ static PyObject *Injector_new(PyTypeObject *type, PyObject *args, PyObject *kwds
         return NULL;
     }
     self->injector = NULL;
+#ifdef __APPLE__
+    self->task = MACH_PORT_NULL;
+    self->suspend_count = -1;
+#endif
     return (PyObject *)self;
 }
 
@@ -36,8 +92,15 @@ static PyObject *Injector_attach(Injector *self, PyObject *args)
         return NULL;
     }
 
+#ifdef __APPLE__
+    remember_task_state(self, pid);
+#endif
     result = injector_attach(&(self->injector), pid);
     if (result != INJERR_SUCCESS) {
+#ifdef __APPLE__
+        // injector_attach detaches by itself on failure
+        restore_task_state(self);
+#endif
         Injector_raise("injector_attach", result);
         return NULL;
     }
@@ -197,6 +260,9 @@ static PyObject *Injector_uninject(Injector *self, PyObject *args)
 static PyObject *Injector_detach(Injector *self, PyObject *args)
 {
     int result = injector_detach(self->injector);
+#ifdef __APPLE__
+    restore_task_state(self);
+#endif
     if (result != INJERR_SUCCESS) {
         Injector_raise("injector_detach", result);
         return NULL;
