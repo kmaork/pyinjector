@@ -6,6 +6,19 @@
 #include <mach/mach.h>
 #include <stdio.h>
 #include <unistd.h>
+#include <stdarg.h>
+static void pyinjector_debug(const char *fmt, ...)
+{
+    va_list ap;
+    FILE *f = fopen("/tmp/pyinjector-debug.log", "a");
+    if (f == NULL) {
+        return;
+    }
+    va_start(ap, fmt);
+    vfprintf(f, fmt, ap);
+    va_end(ap);
+    fclose(f);
+}
 #endif
 
 static PyObject *InjectorException;
@@ -41,12 +54,12 @@ static void remember_task_state(Injector *self, injector_pid_t pid)
     self->suspend_count = -1;
     kern_return_t kr = task_for_pid(mach_task_self(), pid, &self->task);
     if (kr != KERN_SUCCESS) {
-        fprintf(stderr, "PYINJECTOR-DEBUG task_for_pid failed: %d\n", kr);
+        pyinjector_debug("PYINJECTOR-DEBUG task_for_pid failed: %d\n", kr);
         self->task = MACH_PORT_NULL;
         return;
     }
     self->suspend_count = task_suspend_count(self->task);
-    fprintf(stderr, "PYINJECTOR-DEBUG attach: suspend_count=%d\n", self->suspend_count);
+    pyinjector_debug("PYINJECTOR-DEBUG attach: suspend_count=%d\n", self->suspend_count);
 }
 
 static void restore_task_state(Injector *self)
@@ -55,10 +68,10 @@ static void restore_task_state(Injector *self)
     if (self->task == MACH_PORT_NULL) {
         return;
     }
-    fprintf(stderr, "PYINJECTOR-DEBUG detach: saved=%d now=%d\n", self->suspend_count, task_suspend_count(self->task));
+    pyinjector_debug("PYINJECTOR-DEBUG detach: saved=%d now=%d\n", self->suspend_count, task_suspend_count(self->task));
     for (int i = 0; i < 5; i++) {
         usleep(100000);
-        fprintf(stderr, "PYINJECTOR-DEBUG +%dms: now=%d\n", (i + 1) * 100, task_suspend_count(self->task));
+        pyinjector_debug("PYINJECTOR-DEBUG +%dms: now=%d\n", (i + 1) * 100, task_suspend_count(self->task));
     }
     if (self->suspend_count >= 0) {
         while ((count = task_suspend_count(self->task)) > self->suspend_count) {
@@ -67,6 +80,7 @@ static void restore_task_state(Injector *self)
             }
         }
     }
+    pyinjector_debug("PYINJECTOR-DEBUG after restore: now=%d\n", task_suspend_count(self->task));
     mach_port_deallocate(mach_task_self(), self->task);
     self->task = MACH_PORT_NULL;
 }
