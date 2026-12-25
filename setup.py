@@ -21,7 +21,10 @@ injector_extension = Extension(
     extra_objects=[str(INJECTOR_SRC / 'shellcode.S')] if platform == 'linux' else [],
     include_dirs=[str(INJECTOR_DIR.relative_to(PROJECT_ROOT) / 'include')],
     export_symbols=['injector_attach', 'injector_inject', 'injector_detach', 'injector_error'],
-    define_macros=[('EM_AARCH64', '183')]  # Needed on CentOS for some reason
+    define_macros=[('EM_AARCH64', '183')],  # Needed on CentOS for some reason
+    # On musl aarch64 the injector passes 64-bit register pointers of a differently named type, which GCC 14+
+    # rejects by default. The types have the same size, so keep it a warning.
+    extra_compile_args=['-Wno-error=incompatible-pointer-types'] if platform == 'linux' else [],
 )
 
 setup(

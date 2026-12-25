@@ -46,14 +46,40 @@ jobs:
           name: dist-${{ github.job }}-${{ strategy.job-index }}
           path: audited_wheels/*
 
+  test_alpine_arm64:
+    runs-on: ubuntu-24.04-arm
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - name: Test with tox and audit the wheel
+        # Actions can't run inside an Alpine container on arm64, so the steps run in docker directly
+        run: >-
+          docker run --rm -v "$PWD:/src" -w /src python:${{ matrix.python-version }}-alpine sh -euc
+          "apk add gcc musl-dev git patchelf
+          && git config --global --add safe.directory '*'
+          && pip install tox==4.64.5 auditwheel==6.8.2
+          && python -m tox -e py\$(python -c 'import sys; print(\"%d%d\" % sys.version_info[:2])')
+          && auditwheel repair .tox/.pkg/dist/*.whl -w audited_wheels"
+      - name: Upload wheel
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ github.job }}-${{ strategy.job-index }}
+          path: audited_wheels/*
+
   test_manylinux:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     # Need a relatively modern platform (2014) for the actions themselves to work
-    container: quay.io/pypa/manylinux_2_28_x86_64
+    container: quay.io/pypa/manylinux_2_28_${{ matrix.arch }}
     strategy:
       fail-fast: false
       matrix:
         python-version: [cp310-cp310, cp311-cp311, cp312-cp312, cp313-cp313, cp314-cp314]
+        arch: [x86_64, aarch64]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -75,12 +101,15 @@ jobs:
           path: audited_wheels/*
 
   test_windows:
-    runs-on: windows-2022
+    runs-on: ${{ matrix.arch == 'arm64' && 'windows-11-arm' || 'windows-2022' }}
     strategy:
       fail-fast: false
       matrix:
         python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
-        arch: [x86, x64]
+        arch: [x86, x64, arm64]
+        exclude:
+          - python-version: "3.10"
+            arch: arm64
     steps:
       - uses: actions/checkout@v4
         with:
@@ -123,6 +152,9 @@ jobs:
       - name: Test with tox
         # Injecting into another process requires root on macOS
         run: sudo -E python -m tox
+      - name: Debug log (temporary)
+        if: always()
+        run: cat /tmp/pyinjector-debug.log || true
       - name: Upload wheel
         uses: actions/upload-artifact@v4
         with:
