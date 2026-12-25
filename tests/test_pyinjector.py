@@ -42,6 +42,20 @@ def test_inject(uninject: bool):
     assert isinstance(handle2, int)
 
 
+def test_target_keeps_running_after_inject():
+    # Injection must leave the target running, not merely run the library's constructor.
+    python = getattr(sys, '_base_executable', sys.executable)
+    with Popen([python, '-c', 'import sys; sys.stdin.readline(); print("still running", flush=True)'],
+               stdin=PIPE, stdout=PIPE) as process:
+        try:
+            time.sleep(TIME_TO_WAIT_FOR_PROCESS_TO_INIT)
+            inject(process.pid, INJECTION_LIB_PATH)
+            out, _ = process.communicate(b'\n', timeout=5)
+            assert out.replace(b'\r\n', b'\n') == STRING_PRINTED_FROM_LIB + b'still running\n'
+        finally:
+            process.kill()
+
+
 def test_inject_no_such_lib():
     with raises(LibraryNotFoundException):
         inject(-1, 'nosuchpath.so')
